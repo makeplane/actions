@@ -1,0 +1,82 @@
+name: "SBOM Attest Image"
+description: "Syft SBOM per platform of a pushed image, attached as a signed cosign attestation and verified"
+inputs:
+  image:
+    description: "Image repository without tag or digest, e.g. makeplane/plane-mcp-server"
+    required: true
+  tag:
+    description: "Tag to scan. Ignored when digest is set"
+    required: false
+    default: ""
+  digest:
+    description: "Index or manifest digest to scan (sha256:...), e.g. docker/build-push-action's digest output"
+    required: false
+    default: ""
+  format:
+    description: "spdx-json or cyclonedx-json"
+    required: false
+    default: "spdx-json"
+  upload-artifact:
+    description: "Also upload the SBOM files as a workflow artifact"
+    required: false
+    default: "true"
+  syft-version:
+    description: "Syft version to install"
+    required: false
+    default: "v1.38.0"
+  cosign-release:
+    description: "cosign version to install"
+    required: false
+    default: "v3.0.6"
+outputs:
+  dir:
+    description: "Directory holding one SBOM file per platform"
+    value: ${{ steps.sbom.outputs.dir }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install cosign
+      uses: sigstore/cosign-installer@v4.1.2
+      with:
+        cosign-release: ${{ inputs.cosign-release }}
+
+    - name: Install Syft
+      uses: anchore/sbom-action/download-syft@v0.24.4
+      with:
+        syft-version: ${{ inputs.syft-version }}
+
+    # Artifact name from the image and the tag (or a short digest), unique per image in a run.
+    - name: Name the artifact
+      id: name
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        TAG: ${{ inputs.tag }}
+        DIGEST: ${{ inputs.digest }}
+      run: |
+        suffix="${TAG}"
+        if [ -n "$DIGEST" ]; then suffix="${DIGEST#sha256:}"; suffix="${suffix:0:12}"; fi
+        echo "artifact=sbom-${IMAGE##*/}-${suffix}" >> "$GITHUB_OUTPUT"
+
+    - name: Generate, attest and verify SBOMs
+      id: sbom
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        TAG: ${{ inputs.tag }}
+        DIGEST: ${{ inputs.digest }}
+        FORMAT: ${{ inputs.format }}
+        OUT_DIR: ${{ runner.temp }}/sbom
+      run: |
+        bash "${{ github.action_path }}/../scripts/sbom-attest/sbom.sh"
+        echo "dir=${OUT_DIR}" >> "$GITHUB_OUTPUT"
+
+    # Uploaded even if attesting failed, so a generated SBOM is never lost.
+    - name: Upload SBOM artifact
+      if: ${{ !cancelled() && inputs.upload-artifact == 'true' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.name.outputs.artifact }}
+        path: ${{ runner.temp }}/sbom/
+        if-no-files-found: ignore

@@ -22,6 +22,10 @@ with no QEMU emulation and no remote builder.
 Signs a pushed image with keyless cosign and attaches signed SLSA v1.0 provenance, then
 verifies both. Use it after any release push; the job needs `id-token: write`.
 
+### [SBOM Attest Image](./sbom-attest)
+Generates a Syft SBOM per platform of a pushed image and attaches it as a signed cosign
+attestation, then verifies it. Use it after `sign-attest`; the job needs `id-token: write`.
+
 ## Shared tag policy
 
 Both actions derive their tags from [`scripts/compute-tags.sh`](./scripts/compute-tags.sh).
