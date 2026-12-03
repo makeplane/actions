@@ -1,0 +1,82 @@
+name: "Sign and Attest Image"
+description: "Keyless cosign signature and signed SLSA v1.0 provenance for a pushed image, verified before the step ends"
+inputs:
+  image:
+    description: "Image repository without tag or digest, e.g. makeplane/plane-mcp-server"
+    required: true
+  tag:
+    description: "Tag to resolve to a digest. Ignored when digest is set"
+    required: false
+    default: ""
+  digest:
+    description: "Manifest digest to sign (sha256:...), e.g. docker/build-push-action's digest output"
+    required: false
+    default: ""
+  external-parameters:
+    description: "JSON object of what a person chose for this build (provenance externalParameters.inputs). Defaults to the workflow_dispatch inputs, or {} for other events"
+    required: false
+    default: ""
+  internal-parameters:
+    description: "JSON object of build settings worth recording, e.g. {\"dockerfile\": \"Dockerfile\"} (provenance internalParameters.build)"
+    required: false
+    default: "{}"
+  builder-id:
+    description: "Provenance runDetails.builder.id. Defaults to the calling workflow; set it when this runs inside a reusable workflow, which should be named instead"
+    required: false
+    default: ""
+  cosign-release:
+    description: "cosign version to install"
+    required: false
+    default: "v3.0.6"
+outputs:
+  digest:
+    description: "The digest that was signed"
+    value: ${{ steps.resolve.outputs.digest }}
+  ref:
+    description: "The signed reference, <image>@<digest>"
+    value: ${{ steps.resolve.outputs.ref }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install cosign
+      uses: sigstore/cosign-installer@v4.1.2
+      with:
+        cosign-release: ${{ inputs.cosign-release }}
+
+    # Sign the digest, never a tag: a tag can be repointed after signing.
+    - name: Resolve digest
+      id: resolve
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        TAG: ${{ inputs.tag }}
+        DIGEST: ${{ inputs.digest }}
+      run: bash "${{ github.action_path }}/../scripts/sign-attest/resolve-digest.sh"
+
+    - name: Sign
+      shell: bash
+      env:
+        REF: ${{ steps.resolve.outputs.ref }}
+      run: cosign sign --yes "$REF"
+
+    - name: Build SLSA provenance predicate
+      shell: bash
+      env:
+        REF: ${{ steps.resolve.outputs.ref }}
+        EXTERNAL: ${{ inputs.external-parameters }}
+        INTERNAL: ${{ inputs.internal-parameters }}
+        BUILDER_ID: ${{ inputs.builder-id }}
+      run: bash "${{ github.action_path }}/../scripts/sign-attest/build-provenance.sh"
+
+    - name: Attach provenance attestation
+      shell: bash
+      env:
+        REF: ${{ steps.resolve.outputs.ref }}
+      run: cosign attest --yes --type slsaprovenance1 --predicate "${RUNNER_TEMP}/provenance.json" "$REF"
+
+    - name: Verify signature and attestation
+      shell: bash
+      env:
+        REF: ${{ steps.resolve.outputs.ref }}
+      run: bash "${{ github.action_path }}/../scripts/sign-attest/verify.sh"
