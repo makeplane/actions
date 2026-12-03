@@ -5,19 +5,8 @@ set -euo pipefail
 
 : "${REF:?REF is required}"
 
-retry() {
-  local attempt=1 delay=2
-  until "$@"; do
-    if [ "$attempt" -ge 5 ]; then
-      echo "still failing after 5 attempts: $*" >&2
-      return 1
-    fi
-    echo "attempt ${attempt} failed, retrying in ${delay}s" >&2
-    sleep "$delay"
-    attempt=$((attempt + 1))
-    delay=$((delay * 2))
-  done
-}
+# shellcheck source=scripts/lib/retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/retry.sh"
 
 ID=(--certificate-identity-regexp "^${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/"
     --certificate-oidc-issuer "https://token.actions.githubusercontent.com")
