@@ -18,6 +18,10 @@ as a single tagged multi-arch manifest. Together the two actions let one image b
 built by several jobs in parallel, each on a runner native to its architecture,
 with no QEMU emulation and no remote builder.
 
+### [Sign and Attest Image](./sign-attest)
+Signs a pushed image with keyless cosign and attaches signed SLSA v1.0 provenance, then
+verifies both. Use it after any release push; the job needs `id-token: write`.
+
 ## Shared tag policy
 
 Both actions derive their tags from [`scripts/compute-tags.sh`](./scripts/compute-tags.sh).

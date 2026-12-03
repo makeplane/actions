@@ -1,0 +1,174 @@
+name: "Sign and Attest Image"
+description: "Keyless cosign signature and signed SLSA v1.0 provenance for a pushed image, verified before the step ends"
+inputs:
+  image:
+    description: "Image repository without tag or digest, e.g. makeplane/plane-mcp-server"
+    required: true
+  tag:
+    description: "Tag to resolve to a digest. Ignored when digest is set"
+    required: false
+    default: ""
+  digest:
+    description: "Manifest digest to sign (sha256:...), e.g. docker/build-push-action's digest output"
+    required: false
+    default: ""
+  external-parameters:
+    description: "JSON object of what a person chose for this build (provenance externalParameters.inputs). Defaults to the workflow_dispatch inputs, or {} for other events"
+    required: false
+    default: ""
+  internal-parameters:
+    description: "JSON object of build settings worth recording, e.g. {\"dockerfile\": \"Dockerfile\"} (provenance internalParameters.build)"
+    required: false
+    default: "{}"
+  cosign-release:
+    description: "cosign version to install"
+    required: false
+    default: "v3.0.6"
+outputs:
+  digest:
+    description: "The digest that was signed"
+    value: ${{ steps.resolve.outputs.digest }}
+  ref:
+    description: "The signed reference, <image>@<digest>"
+    value: ${{ steps.resolve.outputs.ref }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install cosign
+      uses: sigstore/cosign-installer@v4.1.2
+      with:
+        cosign-release: ${{ inputs.cosign-release }}
+
+    # Sign the digest, never a tag: a tag can be repointed after signing.
+    - name: Resolve digest
+      id: resolve
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        TAG: ${{ inputs.tag }}
+        DIGEST: ${{ inputs.digest }}
+      run: |
+        set -euo pipefail
+        if [ -z "$DIGEST" ]; then
+          if [ -z "$TAG" ]; then
+            echo "sign-attest: set either digest or tag" >&2
+            exit 1
+          fi
+          DIGEST=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r '.digest')
+          # The digest is by definition the sha256 of the raw manifest bytes; disagreeing means a lookup went wrong.
+          RAW="sha256:$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --raw | sha256sum | cut -d' ' -f1)"
+          if [ "$DIGEST" != "$RAW" ]; then
+            echo "sign-attest: digest mismatch for ${IMAGE}:${TAG}: ${DIGEST} vs raw ${RAW}" >&2
+            exit 1
+          fi
+        fi
+        case "$DIGEST" in
+          sha256:*) ;;
+          *) echo "sign-attest: not a sha256 digest: '${DIGEST}'" >&2; exit 1 ;;
+        esac
+        echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+        echo "ref=${IMAGE}@${DIGEST}" >> "$GITHUB_OUTPUT"
+        echo "Signing ${IMAGE}@${DIGEST}"
+
+    - name: Sign
+      shell: bash
+      env:
+        REF: ${{ steps.resolve.outputs.ref }}
+      run: cosign sign --yes "$REF"
+
+    - name: Build SLSA provenance predicate
+      shell: bash
+      env:
+        EXTERNAL: ${{ inputs.external-parameters }}
+        INTERNAL: ${{ inputs.internal-parameters }}
+        REF: ${{ steps.resolve.outputs.ref }}
+      run: |
+        set -euo pipefail
+        # GITHUB_WORKFLOW_REF is <owner>/<repo>/<path>@<ref>; '%%@*' and '#*@' keep a ref containing '@' intact.
+        WORKFLOW_PATH="${GITHUB_WORKFLOW_REF%%@*}"
+        WORKFLOW_PATH="${WORKFLOW_PATH#"${GITHUB_REPOSITORY}/"}"
+        WORKFLOW_REF="${GITHUB_WORKFLOW_REF#*@}"
+        if [ -z "$EXTERNAL" ]; then
+          EXTERNAL=$(jq -c '.inputs // {}' "$GITHUB_EVENT_PATH")
+        fi
+        jq -e 'type == "object"' <<<"$EXTERNAL" > /dev/null || { echo "sign-attest: external-parameters is not a JSON object" >&2; exit 1; }
+        jq -e 'type == "object"' <<<"$INTERNAL" > /dev/null || { echo "sign-attest: internal-parameters is not a JSON object" >&2; exit 1; }
+
+        jq -n \
+          --arg repo "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+          --arg ref "$GITHUB_REF" \
+          --arg sha "$GITHUB_SHA" \
+          --arg run_id "$GITHUB_RUN_ID" \
+          --arg attempt "$GITHUB_RUN_ATTEMPT" \
+          --arg event "$GITHUB_EVENT_NAME" \
+          --arg repo_id "$GITHUB_REPOSITORY_ID" \
+          --arg owner_id "$GITHUB_REPOSITORY_OWNER_ID" \
+          --arg workflow_ref "$GITHUB_WORKFLOW_REF" \
+          --arg workflow_path "$WORKFLOW_PATH" \
+          --arg workflow_only_ref "$WORKFLOW_REF" \
+          --arg image_ref "$REF" \
+          --arg started "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          --argjson external "$EXTERNAL" \
+          --argjson internal "$INTERNAL" \
+          '{
+            buildDefinition: {
+              buildType: "https://actions.github.io/buildtypes/workflow/v1",
+              externalParameters: {
+                workflow: { ref: $workflow_only_ref, repository: $repo, path: $workflow_path },
+                inputs: $external
+              },
+              internalParameters: {
+                github: {
+                  event_name: $event,
+                  repository_id: $repo_id,
+                  repository_owner_id: $owner_id,
+                  workflow_ref: $workflow_ref
+                },
+                build: ($internal + { image: $image_ref })
+              },
+              resolvedDependencies: [
+                { uri: ("git+" + $repo + "@" + $ref), digest: { gitCommit: $sha } }
+              ]
+            },
+            runDetails: {
+              builder: { id: ($repo + "/" + $workflow_path + "@" + $workflow_only_ref) },
+              metadata: {
+                invocationId: ($repo + "/actions/runs/" + $run_id + "/attempts/" + $attempt),
+                startedOn: $started
+              }
+            }
+          }' > "${RUNNER_TEMP}/provenance.json"
+        jq -e . "${RUNNER_TEMP}/provenance.json" > /dev/null
+
+    - name: Attach provenance attestation
+      shell: bash
+      env:
+        REF: ${{ steps.resolve.outputs.ref }}
+      run: cosign attest --yes --type slsaprovenance1 --predicate "${RUNNER_TEMP}/provenance.json" "$REF"
+
+    # Retried: the registry's referrers index can lag the writes above. Same checks, up to 5 tries.
+    - name: Verify signature and attestation
+      shell: bash
+      env:
+        REF: ${{ steps.resolve.outputs.ref }}
+      run: |
+        set -euo pipefail
+        retry() {
+          local attempt=1 delay=2
+          until "$@"; do
+            if [ "$attempt" -ge 5 ]; then
+              echo "still failing after 5 attempts: $*" >&2
+              return 1
+            fi
+            echo "attempt ${attempt} failed, retrying in ${delay}s" >&2
+            sleep "$delay"
+            attempt=$((attempt + 1))
+            delay=$((delay * 2))
+          done
+        }
+        ID=(--certificate-identity-regexp "^${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/"
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com")
+        retry cosign verify "${ID[@]}" "$REF" > /dev/null
+        retry cosign verify-attestation --type slsaprovenance1 "${ID[@]}" "$REF" > /dev/null
+        echo "Verified signature and SLSA provenance on ${REF}"
