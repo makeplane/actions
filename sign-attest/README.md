@@ -18,6 +18,9 @@ repository can use it after its own push.
 4. Verifies the signature and the attestation, retrying up to 5 times because a registry's
    referrers index can lag the writes for a few seconds.
 
+The multi-line steps live in [`scripts/sign-attest/`](../scripts/sign-attest) (`resolve-digest.sh`,
+`build-provenance.sh`, `verify.sh`), so they can be read, linted and run on their own.
+
 Signatures and attestations are stored as OCI 1.1 referrers next to the image, so the tag list
 does not change. They are permanent public entries in Sigstore's Rekor transparency log, so sign
 only images you release, not branch or test builds.
@@ -74,6 +77,7 @@ In a separate job after the push, by tag:
 | `digest` | one of `tag`/`digest` | `""` | Manifest digest to sign; wins over `tag` |
 | `external-parameters` | no | dispatch inputs, else `{}` | JSON object recorded as provenance `externalParameters.inputs` |
 | `internal-parameters` | no | `{}` | JSON object recorded as provenance `internalParameters.build` |
+| `builder-id` | no | the calling workflow | Provenance `runDetails.builder.id`; set it when the action runs inside a reusable workflow, which should be named instead |
 | `cosign-release` | no | `v3.0.6` | cosign version to install |
 
 ### Outputs
