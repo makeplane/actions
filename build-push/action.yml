@@ -50,6 +50,10 @@ inputs:
     description: "The build arguments"
     required: false
     default: ""
+  labels:
+    description: "Labels to set on the image, one key=value per line. They override labels set in the Dockerfile or inherited from the base image."
+    required: false
+    default: ""
   secrets:
     description: "BuildKit secrets to expose to the build"
     required: false
@@ -228,6 +232,7 @@ runs:
         cache-to: type=registry,ref=${{ inputs.docker-image-owner }}/${{ inputs.docker-image-name }}:buildcache${{ inputs.cache-scope-suffix }},mode=max
         push: true
         build-args: ${{ inputs.build-args }}
+        labels: ${{ inputs.labels }}
         secrets: ${{ inputs.secrets }}
         secret-envs: ${{ inputs.secret-envs }}
         secret-files: ${{ inputs.secret-files }}
@@ -254,6 +259,7 @@ runs:
         provenance: false
         push: false
         build-args: ${{ inputs.build-args }}
+        labels: ${{ inputs.labels }}
         secrets: ${{ inputs.secrets }}
         secret-envs: ${{ inputs.secret-envs }}
         secret-files: ${{ inputs.secret-files }}
@@ -300,6 +306,7 @@ runs:
         cache-to: type=registry,ref=${{ inputs.docker-image-owner }}/${{ inputs.docker-image-name }}-fips:buildcache${{ inputs.cache-scope-suffix }},mode=max
         push: true
         build-args: ${{ inputs.build-args }}
+        labels: ${{ inputs.labels }}
         secrets: ${{ inputs.secrets }}
         secret-envs: ${{ inputs.secret-envs }}
         secret-files: ${{ inputs.secret-files }}

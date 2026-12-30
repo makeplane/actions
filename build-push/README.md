@@ -29,6 +29,7 @@ A reusable GitHub Action for building and pushing Docker images to both DockerHu
     buildx-version: "latest"
     buildx-platforms: "linux/amd64"
     buildx-endpoint: "default"
+    labels: ""
     secrets: ""
     secret-envs: ""
     secret-files: ""
@@ -61,6 +62,7 @@ Use a published tag in production workflows. Examples in this README use `@main`
 | `build-context` | Build context path | No | `"."` |
 | `dockerfile-path` | Path to Dockerfile | Yes | - |
 | `build-args` | Build arguments | No | `""` |
+| `labels` | Image labels, one `key=value` per line. They override labels from the Dockerfile and base image | No | `""` |
 | `secrets` | BuildKit inline secrets | No | `""` |
 | `secret-envs` | BuildKit environment-backed secrets | No | `""` |
 | `secret-files` | BuildKit file-backed secrets | No | `""` |
